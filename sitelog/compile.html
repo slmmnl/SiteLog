@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<title>Site Log – Compile</title>
+<style>
+:root{--bg:#f5f5f2;--card:#fff;--ink:#161616;--mute:#6b6b6b;--line:#dcdcd6;--acc:#FFD600;--bad:#c0392b}
+@media(prefers-color-scheme:dark){:root{--bg:#121212;--card:#1d1d1d;--ink:#f0f0f0;--mute:#9a9a9a;--line:#333}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:var(--acc);color:#161616;padding:10px 16px;display:flex;justify-content:space-between;align-items:center}
+header h1{font-size:18px;margin:0}header a{color:inherit;font-size:14px}
+main{max-width:860px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+h2{font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:0 0 10px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+select,input[type=number],input[type=text]{font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:100%}
+button{font:inherit;border:0;border-radius:10px;padding:13px 16px;cursor:pointer;background:var(--acc);color:#161616;font-weight:600}
+button:disabled{opacity:.5}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:28px;text-align:center;color:var(--mute);cursor:pointer}
+#drop.over{border-color:var(--acc);background:rgba(255,214,0,.12)}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>div{flex:1;min-width:150px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500}
+.note{color:var(--mute);font-size:13px}.ok{color:#1e8e3e}.warn{color:var(--bad)}
+.scroll{max-height:380px;overflow:auto}
+</style>
+</head>
+<body>
+<header><h1>Compile into Excel</h1><a href="index.html">← Logger</a></header>
+<main>
+<div class="card">
+  <h2>1 · Add ZIPs</h2>
+  <div id="drop">Drop the ZIP files here, or tap to choose them<br><span class="note">You can add several, from different phones or visits</span></div>
+  <input type="file" id="files" accept=".zip,application/zip" multiple hidden>
+  <p id="srcs" class="note"></p>
+</div>
+
+<div class="card">
+  <h2>2 · Options</h2>
+  <div class="row">
+    <div><label for="per">Levels per sheet</label><input type="number" id="per" min="1" max="40" value="4"></div>
+    <div><label for="order">Order within a level</label>
+      <select id="order"><option value="walk">Order logged</option><option value="tag">Tag A–Z</option></select></div>
+    <div><label for="title">File name</label><input type="text" id="title" value="Site_Visit_Report"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>3 · Check &amp; build</h2>
+  <p id="sum" class="note">No entries loaded yet.</p>
+  <div class="scroll"><table id="tbl" style="display:none"><thead><tr><th>Level</th><th>Tag</th><th>Status</th><th>Grille</th><th>Photos</th><th>From</th></tr></thead><tbody></tbody></table></div>
+  <p><button id="build" disabled>Build Excel</button></p>
+  <p id="msg" class="note"></p>
+</div>
+</main>
+
+<script src="lib/jszip.min.js"></script>
+<script src="lib/exceljs.min.js"></script>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let entries=[];const seen=new Set();let sources=[];
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+const drop=$('#drop');
+drop.onclick=()=>$('#files').click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');addZips([...e.dataTransfer.files])};
+$('#files').onchange=e=>{addZips([...e.target.files]);e.target.value=''};
+['per','order'].forEach(k=>$('#'+k).onchange=render);
+
+async function addZips(files){
+  $('#msg').textContent='Reading…';
+  for(const f of files){
+    if(!/\.zip$/i.test(f.name))continue;
+    try{
+      const zip=await JSZip.loadAsync(f);
+      const jf=zip.file('data.json');if(!jf)throw new Error('no data.json');
+      const data=JSON.parse(await jf.async('string'));
+      if(data.app!=='sitelog')throw new Error('not a Site Log ZIP');
+      let added=0,dupes=0;
+      for(const e of data.entries){
+        if(seen.has(e.id)){dupes++;continue}
+        seen.add(e.id);
+        const photos=[];
+        for(const p of e.photos){const pf=zip.file(p.file);if(pf)photos.push({buf:await pf.async('arraybuffer'),w:p.w,h:p.h})}
+        entries.push({...e,photos,src:f.name,who:data.visit&&data.visit.inspector||''});added++;
+      }
+      sources.push(`${f.name}: ${added} entries${dupes?`, ${dupes} duplicates skipped`:''}`);
+    }catch(err){sources.push(`${f.name}: skipped (${err.message})`)}
+  }
+  $('#srcs').innerHTML=sources.map(esc).join('<br>');
+  $('#msg').textContent='';
+  render();
+}
+
+/* ---- levels ---- */
+const lvNum=l=>/^\d+$/.test(l)?+l:l==='Roof'?999:/^B(\d+)$/i.test(l)?-(+l.slice(1)):0;
+const ord=n=>{const s=['th','st','nd','rd'],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0])};
+const lvName=l=>/^\d+$/.test(l)?ord(+l):l;
+const statusText=e=>[...e.defects,e.remark].filter(Boolean).join(', ');
+const grilleText=e=>e.grille==='n/a'?'—':'Outlet grille '+e.grille;
+
+function sorted(){
+  const by=$('#order').value;
+  return entries.slice().sort((a,b)=>lvNum(b.level)-lvNum(a.level)||(by==='tag'?a.tag.localeCompare(b.tag,undefined,{numeric:true}):a.created-b.created));
+}
+function groups(){
+  const es=sorted(),per=Math.max(1,+$('#per').value||4);
+  const levels=[...new Set(es.map(e=>e.level))];
+  const out=[];
+  for(let i=0;i<levels.length;i+=per){
+    const ls=levels.slice(i,i+per);
+    const name=(ls.length===1?lvName(ls[0]):lvName(ls[0])+'-'+lvName(ls[ls.length-1]))+' Floor Status';
+    out.push({name:name.slice(0,31),entries:es.filter(e=>ls.includes(e.level))});
+  }
+  return out;
+}
+function render(){
+  const es=sorted(),tb=$('#tbl tbody');
+  $('#tbl').style.display=es.length?'':'none';
+  tb.innerHTML=es.map(e=>`<tr><td>${esc(e.level)}</td><td>${esc(e.tag)}</td><td>${esc(statusText(e))}</td><td>${esc(e.grille)}</td><td>${e.photos.length}</td><td>${esc(e.who||e.src)}</td></tr>`).join('');
+  const g=groups();
+  $('#sum').innerHTML=es.length?`<span class="ok">${es.length} entries, ${es.reduce((n,e)=>n+e.photos.length,0)} photos</span> → ${g.length} sheet${g.length===1?'':'s'}: ${g.map(x=>esc(x.name)).join(' · ')}`:'No entries loaded yet.';
+  $('#build').disabled=!es.length;
+}
+
+/* ---- Excel ---- */
+const COLPX=Math.round(57.86*7+5),ROWPT=221.25,ROWPX=ROWPT*96/72;
+const thin={style:'thin'};const border={top:thin,left:thin,bottom:thin,right:thin};
+async function build(){
+  $('#build').disabled=true;$('#msg').textContent='Building…';
+  try{
+    const wb=new ExcelJS.Workbook();
+    for(const g of groups()){
+      const ws=wb.addWorksheet(g.name,{views:[{showGridLines:true}]});
+      const maxPh=Math.max(2,...g.entries.map(e=>e.photos.length));
+      const widths=[4.29,24.71,13,17.57,28,16.14];
+      for(let i=0;i<maxPh;i++)widths.push(57.86);
+      ws.columns=widths.map(w=>({width:w}));
+      const heads=[['B','Location '],['C','AHU & FCU STATUS'],['E','Power Turn on '],['F','Outlet Grille']];
+      const head=(addr,text)=>{const c=ws.getCell(addr);c.value=text;c.font={name:'Aptos Narrow',size:16,bold:true};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=border};
+      ws.getRow(1).height=86.25;ws.getRow(2).height=78.75;
+      ws.mergeCells('B1:B2');ws.mergeCells('C1:D2');ws.mergeCells('E1:E2');ws.mergeCells('F1:F2');
+      heads.forEach(([c,t])=>head(c+'1',t));
+      const colL=i=>String.fromCharCode(71+i); // G,H,I…
+      for(let i=0;i<maxPh;i++){ws.mergeCells(`${colL(i)}1:${colL(i)}2`);head(colL(i)+'1','Picture')}
+      let r=3;
+      for(const e of g.entries){
+        const row=ws.getRow(r);row.height=ROWPT;
+        ws.mergeCells(`C${r}:D${r}`);
+        const set=(a,v,sz)=>{const c=ws.getCell(a);c.value=v;c.font={name:'Aptos Narrow',size:sz};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=border};
+        set('B'+r,/^\d+$/.test(e.level)?'Level '+e.level:e.level,14);
+        set('C'+r,e.tag,12);ws.getCell('D'+r).border=border;
+        set('E'+r,statusText(e).toUpperCase(),11);
+        set('F'+r,grilleText(e),11);
+        for(let i=0;i<maxPh;i++)ws.getCell(colL(i)+r).border=border;
+        e.photos.forEach((p,i)=>{
+          const id=wb.addImage({buffer:p.buf,extension:'jpeg'});
+          const bw=COLPX-10,bh=ROWPX-10,s=Math.min(bw/p.w,bh/p.h);
+          const iw=Math.round(p.w*s),ih=Math.round(p.h*s);
+          ws.addImage(id,{tl:{nativeCol:6+i,nativeColOff:Math.round((COLPX-iw)/2*9525),nativeRow:r-1,nativeRowOff:Math.round((ROWPX-ih)/2*9525)},ext:{width:iw,height:ih},editAs:'oneCell'});
+        });
+        r++;
+      }
+    }
+    const buf=await wb.xlsx.writeBuffer();
+    const name=($('#title').value.trim()||'Site_Visit_Report').replace(/[^\w\- ]+/g,'')+'.xlsx';
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download=name;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
+    $('#msg').innerHTML=`<span class="ok">Done: ${esc(name)} (${(buf.byteLength/1048576).toFixed(1)} MB)</span>`;
+  }catch(err){$('#msg').innerHTML=`<span class="warn">Failed: ${esc(err.message)}</span>`;console.error(err)}
+  $('#build').disabled=false;
+}
+$('#build').onclick=build;
+</script>
+</body>
+</html>
