@@ -1,5 +1,5 @@
-const V='sitelog-v2';
-const FILES=['./','index.html','compile.html','manifest.json','icon-192.png','icon-512.png','lib/jszip.min.js','lib/exceljs.min.js'];
+const V='sitelog-v3';
+const FILES=['./','index.html','compile.html','manifest.json','icon-192.png','icon-512.png','lib/jszip.min.js','lib/exceljs.min.js','lib/heic-to.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
