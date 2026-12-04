@@ -14,13 +14,14 @@ from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 EMU = 9525
-COL_PX = round(57.86 * 7 + 5)
+PIC_W = [57.83, 60.16]
 ROW_PT = 221.25
 ROW_PX = ROW_PT * 96 / 72
 thin = Side(style="thin")
 BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
 YELLOW = PatternFill("solid", fgColor="FFFF00")
 CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
+HEAD_ALIGN = Alignment(horizontal="center", vertical="center")
 
 
 def lv_num(l):
@@ -65,12 +66,8 @@ def load(paths):
     return entries
 
 
-def status(e):
-    return ", ".join([*e["defects"], e["remark"]] if e["remark"] else e["defects"]).upper()
-
-
-def grille(e):
-    return "—" if e["grille"] == "n/a" else f"Outlet grille {e['grille']}"
+def remarks(e):
+    return ", ".join([*e.get("defects", []), e["remark"]] if e["remark"] else e.get("defects", []))
 
 
 def build(entries, out, per, order):
@@ -83,31 +80,33 @@ def build(entries, out, per, order):
         name = (lv_name(ls[0]) if len(ls) == 1 else f"{lv_name(ls[0])}-{lv_name(ls[-1])}") + " Floor Status"
         ws = wb.create_sheet(name[:31])
         rows = [e for e in entries if e["level"] in ls]
-        n_ph = max(2, *(len(e["_photos"]) for e in rows))
-        for col, w in zip("ABCDEF", [4.29, 24.71, 13, 17.57, 28, 16.14]): ws.column_dimensions[col].width = w
-        pic_cols = [chr(71 + k) for k in range(n_ph)]
-        for c in pic_cols: ws.column_dimensions[c].width = 57.86
-        ws.row_dimensions[1].height, ws.row_dimensions[2].height = 86.25, 78.75
-        for rng in ["B1:B2", "C1:D2", "E1:E2", "F1:F2"] + [f"{c}1:{c}2" for c in pic_cols]: ws.merge_cells(rng)
-        for addr, text in [("B1", "Location "), ("C1", "AHU & FCU STATUS"), ("E1", "Power Turn on "), ("F1", "Outlet Grille")] + [(f"{c}1", "Picture") for c in pic_cols]:
-            ws[addr] = text
+        n_pic = max(2, *(len(e["_photos"]) for e in rows))
+        pic_cols = [chr(70 + k) for k in range(n_pic)]            # F, G, H ...
+        pic_w = lambda k: PIC_W[min(k, 1)]
+        for col, w in zip("ABCDE", [4.33, 24.66, 13, 17.5, 23.5]): ws.column_dimensions[col].width = w
+        for k, c in enumerate(pic_cols): ws.column_dimensions[c].width = pic_w(k)
+        ws.row_dimensions[1].height, ws.row_dimensions[2].height = 86.25, 221.25
+        for rng in ["A1:A2", "B1:B2", "C1:D2", "E1:E2"] + [f"{c}1:{c}2" for c in pic_cols]: ws.merge_cells(rng)
+        for addr, text in [("B1", "Location "), ("C1", "Tag No"), ("E1", "Remarks")] + [(f"{c}1", "Picture") for c in pic_cols]:
+            c = ws[addr]; c.value = text
+            c.font = Font(name="Aptos Narrow", size=16, bold=True); c.fill = YELLOW; c.alignment = HEAD_ALIGN; c.border = BORDER
         for row in ws["B1:" + pic_cols[-1] + "2"]:
-            for c in row:
-                c.font = Font(name="Aptos Narrow", size=16, bold=True); c.fill = YELLOW; c.alignment = CENTER; c.border = BORDER
+            for c in row: c.border = BORDER
         r = 3
         for e in rows:
             ws.row_dimensions[r].height = ROW_PT
             ws.merge_cells(f"C{r}:D{r}")
-            vals = {"B": ("Level " + e["level"] if e["level"].isdigit() else e["level"], 14), "C": (e["tag"], 12), "E": (status(e), 11), "F": (grille(e), 11)}
-            for col in "BCDEF" + "".join(pic_cols):
-                c = ws[f"{col}{r}"]; c.border = BORDER; c.alignment = CENTER
-                if col in vals: c.value, c.font = vals[col][0], Font(name="Aptos Narrow", size=vals[col][1])
+            vals = {"B": ("Level " + e["level"], 14), "C": (e["tag"], 14), "E": (remarks(e), 11)}
+            for col in "BCDE" + "".join(pic_cols):
+                c = ws[f"{col}{r}"]; c.border = BORDER
+                if col in vals: c.value, c.font, c.alignment = vals[col][0], Font(name="Aptos Narrow", size=vals[col][1]), CENTER
             for k, (buf, w, h) in enumerate(e["_photos"]):
-                s = min((COL_PX - 10) / w, (ROW_PX - 10) / h)
+                cw = round(pic_w(k) * 7 + 5)
+                s = min((cw - 10) / w, (ROW_PX - 10) / h)
                 iw, ih = round(w * s), round(h * s)
                 img = Image(io.BytesIO(buf)); img.width, img.height = iw, ih
                 img.anchor = OneCellAnchor(
-                    _from=AnchorMarker(col=6 + k, colOff=round((COL_PX - iw) / 2 * EMU), row=r - 1, rowOff=round((ROW_PX - ih) / 2 * EMU)),
+                    _from=AnchorMarker(col=5 + k, colOff=round((cw - iw) / 2 * EMU), row=r - 1, rowOff=round((ROW_PX - ih) / 2 * EMU)),
                     ext=XDRPositiveSize2D(iw * EMU, ih * EMU))
                 ws.add_image(img)
             r += 1

@@ -18,7 +18,7 @@ ON EACH PHONE (do this while you have internet)
   plain browser tabs that go unused for a few days.
 
 ON SITE
-  Pick level, build/type the tag, tick status, take photos (as many as needed), Save entry.
+  Pick level, build or type the tag name (e.g. B2-ND-FCU-06), write the remarks, take photos (as many as needed), Save entry.
   At the end: Send > Prepare ZIP > Share (WhatsApp) or Download.
   Entries stay on the phone until you press "Start a new visit".
 

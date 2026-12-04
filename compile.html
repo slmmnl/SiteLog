@@ -52,7 +52,7 @@ th{color:var(--mute);font-weight:500}
 <div class="card">
   <h2>3 · Check &amp; build</h2>
   <p id="sum" class="note">No entries loaded yet.</p>
-  <div class="scroll"><table id="tbl" style="display:none"><thead><tr><th>Level</th><th>Tag</th><th>Status</th><th>Grille</th><th>Photos</th><th>From</th></tr></thead><tbody></tbody></table></div>
+  <div class="scroll"><table id="tbl" style="display:none"><thead><tr><th>Level</th><th>Tag No</th><th>Remarks</th><th>Photos</th><th>From</th></tr></thead><tbody></tbody></table></div>
   <p><button id="build" disabled>Build Excel</button></p>
   <p id="msg" class="note"></p>
 </div>
@@ -105,8 +105,7 @@ async function addZips(files){
 const lvNum=l=>/^\d+$/.test(l)?+l:l==='Roof'?999:/^B(\d+)$/i.test(l)?-(+l.slice(1)):0;
 const ord=n=>{const s=['th','st','nd','rd'],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0])};
 const lvName=l=>/^\d+$/.test(l)?ord(+l):l;
-const statusText=e=>[...e.defects,e.remark].filter(Boolean).join(', ');
-const grilleText=e=>e.grille==='n/a'?'—':'Outlet grille '+e.grille;
+const remarksText=e=>[...(e.defects||[]),e.remark].filter(Boolean).join(', ');
 
 function sorted(){
   const by=$('#order').value;
@@ -126,47 +125,42 @@ function groups(){
 function render(){
   const es=sorted(),tb=$('#tbl tbody');
   $('#tbl').style.display=es.length?'':'none';
-  tb.innerHTML=es.map(e=>`<tr><td>${esc(e.level)}</td><td>${esc(e.tag)}</td><td>${esc(statusText(e))}</td><td>${esc(e.grille)}</td><td>${e.photos.length}</td><td>${esc(e.who||e.src)}</td></tr>`).join('');
+  tb.innerHTML=es.map(e=>`<tr><td>${esc(e.level)}</td><td>${esc(e.tag)}</td><td>${esc(remarksText(e))}</td><td>${e.photos.length}</td><td>${esc(e.who||e.src)}</td></tr>`).join('');
   const g=groups();
   $('#sum').innerHTML=es.length?`<span class="ok">${es.length} entries, ${es.reduce((n,e)=>n+e.photos.length,0)} photos</span> → ${g.length} sheet${g.length===1?'':'s'}: ${g.map(x=>esc(x.name)).join(' · ')}`:'No entries loaded yet.';
   $('#build').disabled=!es.length;
 }
 
-/* ---- Excel ---- */
-const COLPX=Math.round(57.86*7+5),ROWPT=221.25,ROWPX=ROWPT*96/72;
+/* ---- Excel (layout copied from Site_Visit__Report-ECC_template.xlsx) ---- */
+const PIC_W=[57.83,60.16],ROWPT=221.25,ROWPX=ROWPT*96/72;
+const picW=i=>PIC_W[Math.min(i,1)],colPx=w=>Math.round(w*7+5);
 const thin={style:'thin'};const border={top:thin,left:thin,bottom:thin,right:thin};
 async function build(){
   $('#build').disabled=true;$('#msg').textContent='Building…';
   try{
     const wb=new ExcelJS.Workbook();
     for(const g of groups()){
-      const ws=wb.addWorksheet(g.name,{views:[{showGridLines:true}]});
-      const maxPh=Math.max(2,...g.entries.map(e=>e.photos.length));
-      const widths=[4.29,24.71,13,17.57,28,16.14];
-      for(let i=0;i<maxPh;i++)widths.push(57.86);
-      ws.columns=widths.map(w=>({width:w}));
-      const heads=[['B','Location '],['C','AHU & FCU STATUS'],['E','Power Turn on '],['F','Outlet Grille']];
-      const head=(addr,text)=>{const c=ws.getCell(addr);c.value=text;c.font={name:'Aptos Narrow',size:16,bold:true};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=border};
-      ws.getRow(1).height=86.25;ws.getRow(2).height=78.75;
-      ws.mergeCells('B1:B2');ws.mergeCells('C1:D2');ws.mergeCells('E1:E2');ws.mergeCells('F1:F2');
-      heads.forEach(([c,t])=>head(c+'1',t));
-      const colL=i=>String.fromCharCode(71+i); // G,H,I…
-      for(let i=0;i<maxPh;i++){ws.mergeCells(`${colL(i)}1:${colL(i)}2`);head(colL(i)+'1','Picture')}
+      const ws=wb.addWorksheet(g.name);
+      const nPic=Math.max(2,...g.entries.map(e=>e.photos.length));
+      ws.columns=[4.33,24.66,13,17.5,23.5,...Array.from({length:nPic},(_,i)=>picW(i))].map(w=>({width:w}));
+      ws.getRow(1).height=86.25;ws.getRow(2).height=221.25;
+      const L=i=>String.fromCharCode(70+i); // F,G,H…
+      const head=(addr,text)=>{const c=ws.getCell(addr);c.value=text;c.font={name:'Aptos Narrow',size:16,bold:true};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}};c.alignment={horizontal:'center',vertical:'middle'};c.border=border};
+      ['A1:A2','B1:B2','C1:D2','E1:E2',...Array.from({length:nPic},(_,i)=>`${L(i)}1:${L(i)}2`)].forEach(r=>ws.mergeCells(r));
+      head('B1','Location ');head('C1','Tag No');head('E1','Remarks');
+      for(let i=0;i<nPic;i++)head(L(i)+'1','Picture');
       let r=3;
       for(const e of g.entries){
-        const row=ws.getRow(r);row.height=ROWPT;
-        ws.mergeCells(`C${r}:D${r}`);
-        const set=(a,v,sz)=>{const c=ws.getCell(a);c.value=v;c.font={name:'Aptos Narrow',size:sz};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=border};
-        set('B'+r,/^\d+$/.test(e.level)?'Level '+e.level:e.level,14);
-        set('C'+r,e.tag,12);ws.getCell('D'+r).border=border;
-        set('E'+r,statusText(e).toUpperCase(),11);
-        set('F'+r,grilleText(e),11);
-        for(let i=0;i<maxPh;i++)ws.getCell(colL(i)+r).border=border;
+        ws.getRow(r).height=ROWPT;ws.mergeCells(`C${r}:D${r}`);
+        const put=(a,v,sz)=>{const c=ws.getCell(a);c.value=v;c.font={name:'Aptos Narrow',size:sz};c.alignment={horizontal:'center',vertical:'middle',wrapText:true}};
+        put('B'+r,/^\d+$/.test(e.level)?'Level '+e.level:'Level '+e.level,14);
+        put('C'+r,e.tag,14);put('E'+r,remarksText(e),11);
+        for(const col of ['B','C','D','E',...Array.from({length:nPic},(_,i)=>L(i))])ws.getCell(col+r).border=border;
         e.photos.forEach((p,i)=>{
           const id=wb.addImage({buffer:p.buf,extension:'jpeg'});
-          const bw=COLPX-10,bh=ROWPX-10,s=Math.min(bw/p.w,bh/p.h);
+          const cw=colPx(picW(i)),s=Math.min((cw-10)/p.w,(ROWPX-10)/p.h);
           const iw=Math.round(p.w*s),ih=Math.round(p.h*s);
-          ws.addImage(id,{tl:{nativeCol:6+i,nativeColOff:Math.round((COLPX-iw)/2*9525),nativeRow:r-1,nativeRowOff:Math.round((ROWPX-ih)/2*9525)},ext:{width:iw,height:ih},editAs:'oneCell'});
+          ws.addImage(id,{tl:{nativeCol:5+i,nativeColOff:Math.round((cw-iw)/2*9525),nativeRow:r-1,nativeRowOff:Math.round((ROWPX-ih)/2*9525)},ext:{width:iw,height:ih},editAs:'oneCell'});
         });
         r++;
       }

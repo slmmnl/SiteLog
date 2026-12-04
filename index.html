@@ -24,7 +24,7 @@ label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
 input[type=text],input[type=date],select,textarea{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 textarea{min-height:76px;resize:vertical}
 .row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
-.chips{display:flex;flex-wrap:wrap;gap:8px}
+
 .chip{display:inline-flex;align-items:center;gap:6px;padding:10px 14px;border:1px solid var(--line);border-radius:999px;background:var(--bg);cursor:pointer;user-select:none}
 .chip input{display:none}
 .chip:has(input:checked){background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
@@ -36,6 +36,9 @@ button.link{background:none;border:0;padding:4px 0;color:var(--mute);font-weight
 button.danger{background:none;color:var(--bad);border:1px solid var(--line)}
 button:disabled{opacity:.5}
 .big{width:100%;margin-top:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+button.chip{font-weight:400;padding:9px 13px}button.chip.on{font-weight:600}
 label.btn{position:relative;overflow:hidden;display:block;text-align:center;margin:0;font-size:16px;color:var(--ink);border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:13px 8px;font-weight:500;cursor:pointer}
 label.btn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:0;cursor:pointer}
 .err{color:var(--bad)}
@@ -72,11 +75,8 @@ label.btn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-
 <div class="card" id="formcard">
   <h2>Log a unit</h2>
   <div id="editing">Editing an entry</div>
-  <div class="row">
-    <div><label for="level">Level</label><select id="level"></select></div>
-    <div><label for="grille">Outlet grille</label>
-      <select id="grille"><option>not installed</option><option>installed</option><option>n/a</option></select></div>
-  </div>
+  <label for="level">Level</label>
+  <select id="level"></select>
 
   <label>Tag builder (fills the tag below)</label>
   <div class="row">
@@ -84,15 +84,15 @@ label.btn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-
     <select id="type"><option>AHU</option><option>FCU</option><option>EAF</option><option>PAU</option><option>FAN</option><option>OTHER</option></select>
     <input type="text" id="num" placeholder="No. e.g. 3" inputmode="text">
   </div>
-  <label for="tag">Equipment tag / location</label>
-  <input type="text" id="tag" list="taglist" placeholder="ND-09-AHU-03" autocapitalize="characters">
+  <label for="order">Tag order</label>
+  <select id="order"><option value="LZ">Level-Zone-Type-No  (B2-ND-FCU-06)</option><option value="ZL">Zone-Level-Type-No  (ND-10-FCU-14)</option></select>
+  <label for="tag">Tag No</label>
+  <input type="text" id="tag" list="taglist" placeholder="B2-ND-FCU-06" autocapitalize="characters">
   <datalist id="taglist"></datalist>
 
-  <label>Status <button class="link" id="manage" type="button">edit list</button></label>
-  <div class="chips" id="defects"></div>
-
-  <label for="remark">Remark (optional)</label>
-  <textarea id="remark" placeholder="Anything else worth noting"></textarea>
+  <label for="remark">Remarks <button class="link" id="pedit" type="button">edit phrases</button></label>
+  <div class="chips" id="phrases"></div>
+  <textarea style="margin-top:8px"  id="remark" placeholder="Everything you want to note about this unit"></textarea>
 
   <label>Photos <span class="note" id="pcount"></span></label>
   <div class="row">
@@ -151,8 +151,9 @@ const putEntry=e=>req(store('entries','readwrite').put(e));
 const delEntry=id=>req(store('entries','readwrite').delete(id));
 
 /* ---------- state ---------- */
-const DEFAULT_DEFECTS=['No power supply','Duct work incomplete','Control panel not installed','AHU room door not installed'];
-let defects=[],draftPhotos=[],editingId=null,manage=false,zipBlob=null,zipName='';
+const DEFAULT_PHRASES=['No power supply','Duct work incomplete','Control panel not installed','AHU room door not installed','Outlet grille not installed'];
+let phrases=[],pManage=false;
+let draftPhotos=[],editingId=null,zipBlob=null,zipName='';
 const urls=new Map();
 const urlFor=p=>{if(!urls.has(p.id))urls.set(p.id,URL.createObjectURL(p.blob));return urls.get(p.id)};
 
@@ -165,12 +166,13 @@ const urlFor=p=>{if(!urls.has(p.id))urls.set(p.id,URL.createObjectURL(p.blob));r
   $('#who').value=await getMeta('who','');
   $('#zone').value=await getMeta('zone','');
   $('#type').value=await getMeta('type','AHU');
-  defects=await getMeta('defects',DEFAULT_DEFECTS);
+  $('#order').value=await getMeta('order','LZ');
+  phrases=await getMeta('phrases',DEFAULT_PHRASES);
   const lv=$('#level');
   const opts=['Roof'];for(let i=40;i>=1;i--)opts.push(String(i));['B1','B2','B3'].forEach(x=>opts.push(x));
   lv.innerHTML=opts.map(o=>`<option value="${o}">${/^\d+$/.test(o)?'Level '+o:o}</option>`).join('');
   lv.value=await getMeta('level','1');
-  renderDefects();await renderList();
+  await renderList();renderPhrases();
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 
@@ -179,27 +181,42 @@ const urlFor=p=>{if(!urls.has(p.id))urls.set(p.id,URL.createObjectURL(p.blob));r
 /* ---------- tag builder ---------- */
 function buildTag(){
   const z=$('#zone').value.trim().toUpperCase(),ty=$('#type').value,n=$('#num').value.trim().toUpperCase();
-  const lvl=$('#level').value;
-  const parts=[];if(z)parts.push(z);parts.push(/^\d+$/.test(lvl)?pad2(lvl):lvl);
+  const l=$('#level').value;const lvl=/^\d+$/.test(l)?pad2(l):l.toUpperCase();
+  const parts=$('#order').value==='ZL'?[z,lvl]:[lvl,z];
   if(ty!=='OTHER')parts.push(ty);if(n)parts.push(pad2(n));
-  $('#tag').value=parts.join('-');
+  $('#tag').value=parts.filter(Boolean).join('-');
 }
 ['zone','type','num'].forEach(k=>$('#'+k).addEventListener('input',()=>{buildTag();setMeta('zone',$('#zone').value);setMeta('type',$('#type').value)}));
+$('#order').addEventListener('change',()=>{setMeta('order',$('#order').value);if($('#num').value||$('#zone').value)buildTag()});
 $('#level').addEventListener('change',()=>{setMeta('level',$('#level').value);if($('#num').value||$('#zone').value)buildTag()});
-
-/* ---------- status chips ---------- */
-function renderDefects(keep){
-  const checked=keep||[...document.querySelectorAll('#defects input:checked')].map(i=>i.value);
-  $('#defects').className='chips'+(manage?' manage':'');
-  $('#defects').innerHTML=defects.map((d,i)=>`<label class="chip"><input type="checkbox" value="${esc(d)}" ${checked.includes(d)?'checked':''}>${esc(d)}<span class="x" data-i="${i}">×</span></label>`).join('')+
-    `<button class="chip sec" type="button" id="addDef" style="border-style:dashed">+ add</button>`;
-}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-$('#defects').addEventListener('click',async e=>{
-  if(e.target.id==='addDef'){const v=prompt('New status item');if(v&&v.trim()){defects.push(v.trim());await setMeta('defects',defects);renderDefects()}return}
-  if(e.target.classList.contains('x')){e.preventDefault();defects.splice(+e.target.dataset.i,1);await setMeta('defects',defects);renderDefects()}
+
+/* ---------- quick phrases ---------- */
+function renderPhrases(){
+  const t=$('#remark').value;
+  $('#phrases').className='chips'+(pManage?' manage':'');
+  $('#phrases').innerHTML=phrases.map((p,i)=>`<button type="button" class="chip${t.includes(p)?' on':''}" data-p="${i}">${esc(p)}<span class="x" data-x="${i}">×</span></button>`).join('')+
+    `<button type="button" class="chip" id="addPhrase" style="border-style:dashed">+ new phrase</button>`;
+}
+function togglePhrase(p){
+  const ta=$('#remark');let v=ta.value;
+  if(v.includes(p))v=v.split(p).join('').replace(/,[ \t]*(,|\n)/g,(m,c)=>c==='\n'?'\n':',').replace(/^[\s,]+|[\s,]+$/g,'');
+  else v=v?(/[,\n]\s*$/.test(v)?v+' ':v+', ')+p:p;
+  ta.value=v;renderPhrases();
+}
+$('#phrases').addEventListener('click',async e=>{
+  const x=e.target.dataset.x,btn=e.target.closest('button');
+  if(x!==undefined){e.stopPropagation();phrases.splice(+x,1);await setMeta('phrases',phrases);renderPhrases();return}
+  if(!btn)return;
+  if(btn.id==='addPhrase'){
+    const v=(prompt('New quick phrase')||'').trim();
+    if(v&&!phrases.includes(v)){phrases.push(v);await setMeta('phrases',phrases)}
+    renderPhrases();return;
+  }
+  if(btn.dataset.p!==undefined)togglePhrase(phrases[+btn.dataset.p]);
 });
-$('#manage').addEventListener('click',()=>{manage=!manage;$('#manage').textContent=manage?'done':'edit list';renderDefects()});
+$('#pedit').addEventListener('click',()=>{pManage=!pManage;$('#pedit').textContent=pManage?'done':'edit phrases';renderPhrases()});
+$('#remark').addEventListener('input',renderPhrases);
 
 /* ---------- photos ---------- */
 function loadImg(file){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>res({im,u});im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('cannot decode'))};im.src=u})}
@@ -244,13 +261,11 @@ $('#thumbs').addEventListener('click',e=>{if(e.target.tagName==='B'){draftPhotos
 
 /* ---------- save / edit ---------- */
 function readForm(){
-  return {level:$('#level').value,tag:$('#tag').value.trim(),
-    defects:[...document.querySelectorAll('#defects input:checked')].map(i=>i.value),
-    grille:$('#grille').value,remark:$('#remark').value.trim()};
+  return {level:$('#level').value,tag:$('#tag').value.trim().toUpperCase(),remark:$('#remark').value.trim()};
 }
-function clearForm(keepLevel=true){
-  $('#tag').value='';$('#num').value='';$('#remark').value='';$('#grille').value='not installed';
-  draftPhotos=[];renderThumbs();renderDefects([]);editingId=null;
+function clearForm(){
+  $('#tag').value='';$('#num').value='';$('#remark').value='';
+  draftPhotos=[];renderThumbs();editingId=null;renderPhrases();
   $('#editing').style.display='none';$('#cancel').style.display='none';$('#save').textContent='Save entry';
 }
 $('#save').onclick=async()=>{
@@ -274,7 +289,7 @@ async function renderList(){
   $('#taglist').innerHTML=[...new Set(es.map(e=>e.tag))].map(t=>`<option value="${esc(t)}">`).join('');
   $('#list').innerHTML=es.slice().reverse().map(e=>`
     <div class="entry"><div class="t">Level ${esc(e.level)} · ${esc(e.tag)}</div>
-    <div class="s">${esc([...e.defects,e.remark].filter(Boolean).join(', ')||'—')} · grille ${esc(e.grille)} · ${e.photos.length} photo${e.photos.length===1?'':'s'}</div>
+    <div class="s">${esc(e.remark||'—')} · ${e.photos.length} photo${e.photos.length===1?'':'s'}</div>
     <div class="mini">${e.photos.slice(0,6).map(p=>`<img src="${urlFor(p)}">`).join('')}</div>
     <div class="a"><button class="sec" data-edit="${e.id}">Edit</button><button class="danger" data-del="${e.id}">Delete</button></div></div>`).join('');
 }
@@ -283,9 +298,8 @@ $('#list').addEventListener('click',async e=>{
   if(dl){if(confirm('Delete this entry and its photos?')){await delEntry(dl);await renderList()}}
   if(ed){
     const x=(await allEntries()).find(v=>v.id===ed);if(!x)return;
-    editingId=x.id;$('#level').value=x.level;$('#tag').value=x.tag;$('#grille').value=x.grille;$('#remark').value=x.remark||'';
-    for(const d of x.defects)if(!defects.includes(d))defects.push(d);
-    renderDefects(x.defects);draftPhotos=x.photos.slice();renderThumbs();
+    editingId=x.id;$('#level').value=x.level;$('#tag').value=x.tag;$('#remark').value=x.remark||'';
+    draftPhotos=x.photos.slice();renderThumbs();renderPhrases();
     $('#editing').style.display='block';$('#editing').textContent='Editing: '+x.tag;$('#cancel').style.display='block';$('#save').textContent='Update entry';
     $('#formcard').scrollIntoView({behavior:'smooth'});
   }
@@ -303,11 +317,11 @@ $('#prep').onclick=async()=>{
     for(const e of es){
       const ph=[];
       e.photos.forEach((p,i)=>{const fn=`photos/${e.id}_${i+1}.jpg`;zip.file(fn,p.blob);ph.push({file:fn,w:p.w,h:p.h})});
-      data.entries.push({id:e.id,created:e.created,level:e.level,tag:e.tag,defects:e.defects,grille:e.grille,remark:e.remark,photos:ph});
+      data.entries.push({id:e.id,created:e.created,level:e.level,tag:e.tag,remark:e.remark,photos:ph});
     }
     zip.file('data.json',JSON.stringify(data,null,1));
     const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
-    zip.file('entries.csv','\ufeff'+['level,tag,status,grille,remark,photos'].concat(data.entries.map(e=>[e.level,e.tag,e.defects.join('; '),e.grille,e.remark,e.photos.map(p=>p.file).join('; ')].map(q).join(','))).join('\r\n'));
+    zip.file('entries.csv','\ufeff'+['level,tag_no,remarks,photos'].concat(data.entries.map(e=>[e.level,e.tag,e.remark,e.photos.map(p=>p.file).join('; ')].map(q).join(','))).join('\r\n'));
     zipBlob=await zip.generateAsync({type:'blob',compression:'STORE'});
     const slug=s=>s.replace(/[^A-Za-z0-9]+/g,'');
     zipName=`sitelog_${slug(visit.project)||'site'}_${visit.date||'date'}${visit.inspector?'_'+slug(visit.inspector):''}.zip`;
